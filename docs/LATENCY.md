@@ -81,7 +81,7 @@ Gate: colder session construction and no worse warm decode vs online `ALL_OPT`.
 
 ### NNAPI
 
-Enabled as `OnnxTts.Provider.NNAPI` in the provider benchmark. Expect fragmentation on 1-D
+Enabled as `OrtProvider.NNAPI` in the provider benchmark. Expect fragmentation on 1-D
 conv / `ConvTranspose`; keep only if partitions are large and TTFA wins.
 
 ### Selective INT8 decode

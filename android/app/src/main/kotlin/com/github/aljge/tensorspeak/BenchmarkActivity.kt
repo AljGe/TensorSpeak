@@ -30,7 +30,7 @@ class BenchmarkActivity : AppCompatActivity() {
     private val runner by lazy { SynthesisBenchmarkRunner(this) }
     private var benchmarkJob: Job? = null
     private val cancelled = AtomicBoolean(false)
-    private var activeEngine: OnnxTts? = null
+    private var activeEngine: LocalTtsEngine? = null
     private var lastReportText: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {

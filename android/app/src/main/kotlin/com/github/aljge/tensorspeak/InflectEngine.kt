@@ -2,17 +2,13 @@ package com.github.aljge.tensorspeak
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtLoggingLevel
 import ai.onnxruntime.OrtSession
-import ai.onnxruntime.providers.NNAPIFlags
 import android.content.Context
 import android.os.Debug
 import android.util.Log
-import java.io.Closeable
 import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
-import java.util.EnumSet
 import java.util.Random
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -36,15 +32,17 @@ import kotlinx.coroutines.withContext
  * so there is no length-regulation step to implement here. The only thing this class adds
  * between the graphs is the `zp_noise` draw.
  */
-class OnnxTts private constructor(
+class InflectEngine private constructor(
     private val env: OrtEnvironment,
     private val duration: OrtSession,
     private val decode: OrtSession,
     private val tokenizer: PhonemeTokenizer,
     private val phonemes: PhonemeSource,
-    val variant: ModelVariant,
-    val runtimeConfig: RuntimeConfig,
-) : Closeable {
+    override val variant: ModelVariant,
+    override val runtimeConfig: RuntimeConfig,
+) : LocalTtsEngine {
+
+    override val sampleRate: Int = SAMPLE_RATE
 
     private val activeRunOptions = AtomicReference<OrtSession.RunOptions?>(null)
 
@@ -72,21 +70,19 @@ class OnnxTts private constructor(
      * sound. Emitting per chunk makes time-to-first-audio the cost of one (bounded) sentence
      * piece instead.
      *
+     * [SpeechRequest.speed] reaches the graph as `length_scale = 1 / speed`, and
+     * [SpeechRequest.variation] as the `noise_scale` applied to the latent draw.
+     *
+     * @param onChunkTiming per-chunk stage timings, for the benchmark.
      * @param onAudio receives each piece in order; return false to abandon the utterance.
-     * @param speed 0.5..2.0; sent to the graph as `length_scale = 1 / speed`.
-     * @param variation 0.0..1.0, the `noise_scale` applied to the latent draw.
      */
     suspend fun synthesizeStreaming(
-        text: String,
-        speed: Float = 1.0f,
-        variation: Float? = null,
-        seed: Long = 0L,
-        firstChunkLimit: Int = TextChunker.FIRST_CHUNK_LIMIT,
-        chunkLimit: Int = TextChunker.LIMIT,
+        request: SpeechRequest,
         shouldContinue: () -> Boolean = { true },
-        onChunkTiming: ((StageTimings) -> Unit)? = null,
+        onChunkTiming: ((StageTimings) -> Unit)?,
         onAudio: (FloatArray) -> Boolean,
     ): Unit = withContext(Dispatchers.Default) {
+        val (text, speed, variation, seed) = request
         val selectedVariation = variation ?: variant.defaultVariation
         require(speed in 0.5f..2.0f) { "speed must be between 0.5 and 2.0" }
         require(selectedVariation in 0.0f..1.0f) { "variation must be between 0.0 and 1.0" }
@@ -100,8 +96,8 @@ class OnnxTts private constructor(
         val normalizeMs = (System.nanoTime() - normalizeStarted) / 1e6
         val chunks = TextChunker.split(
             forChunking,
-            limit = chunkLimit,
-            firstChunkLimit = firstChunkLimit,
+            limit = request.chunkLimit,
+            firstChunkLimit = request.firstChunkLimit,
         )
         for ((index, chunk) in chunks.withIndex()) {
             if (!shouldContinue()) return@withContext
@@ -148,6 +144,12 @@ class OnnxTts private constructor(
         }
     }
 
+    override suspend fun synthesizeStreaming(
+        request: SpeechRequest,
+        shouldContinue: () -> Boolean,
+        onAudio: (FloatArray) -> Boolean,
+    ) = synthesizeStreaming(request, shouldContinue, onChunkTiming = null, onAudio = onAudio)
+
     /**
      * The whole utterance as one array. Convenience over [synthesizeStreaming] for callers
      * that want a complete waveform (parity tests); the TTS service and the demo harness
@@ -160,7 +162,7 @@ class OnnxTts private constructor(
         seed: Long = 0L,
     ): FloatArray {
         val pieces = mutableListOf<FloatArray>()
-        synthesizeStreaming(text, speed, variation, seed) { pieces.add(it); true }
+        synthesizeStreaming(SpeechRequest(text, speed, variation, seed)) { pieces.add(it); true }
 
         val total = pieces.sumOf { it.size }
         val waveform = FloatArray(total)
@@ -173,7 +175,7 @@ class OnnxTts private constructor(
     }
 
     /** Ask any in-flight ORT `run` to abort; checked again between chunks. */
-    fun requestStop() {
+    override fun requestStop() {
         activeRunOptions.get()?.let { options ->
             runCatching { options.setTerminate(true) }
                 .onFailure { Log.w(TAG, "failed to terminate ORT run", it) }
@@ -307,107 +309,10 @@ class OnnxTts private constructor(
         decode.close()
     }
 
-    /**
-     * Which ONNX Runtime execution provider to build the sessions on.
-     *
-     * [CPU] is the default because it measured *faster* than XNNPACK on every case of
-     * `SynthesisBenchmark` - see the note on [sessionOptions]. [XNNPACK] and [NNAPI] stay
-     * selectable so the comparison can be re-run when the runtime or the hardware changes.
-     */
-    enum class Provider { CPU, XNNPACK, NNAPI }
-
     companion object {
         const val SAMPLE_RATE = 24_000
 
-        private const val TAG = "OnnxTts"
-
-        @Volatile
-        private var globalPoolConfigured = false
-
-        /**
-         * Session options for one graph.
-         *
-         * The default CPU provider is not a placeholder - it is the measured winner.
-         * `decode.onnx` is a convolution stack, which reads like XNNPACK's home ground, but
-         * on a Pixel 9a (8 cores, ORT 1.27) XNNPACK was slower on every case:
-         *
-         *   micro  short 1194 vs 603 ms   sentence 3344 vs 1853 ms   long 25899 vs 18354 ms
-         *   nano   short  534 vs 364 ms   sentence 1708 vs 1154 ms   long 18917 vs 10574 ms
-         *
-         * The likely reason is that the ORT CPU provider already parallelizes these convs
-         * across all four threads, whereas XNNPACK takes a large share of the graph into a
-         * partition that ORT then cannot thread as well - plus per-partition transfer cost.
-         * Re-run `SynthesisBenchmark` before changing this back.
-         *
-         * With XNNPACK the session's own intra-op pool is pinned to a single thread and the
-         * thread budget handed to XNNPACK instead, per ORT's guidance.
-         *
-         * NNAPI is experimental: VITS 1-D conv / ConvTranspose often fragment onto CPU and
-         * can lose. Keep it behind the benchmark gate.
-         */
-        private fun sessionOptions(
-            config: RuntimeConfig,
-            profilePath: String?,
-        ): OrtSession.SessionOptions {
-            val threads = config.intraOpThreads
-            return OrtSession.SessionOptions().apply {
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                when (config.provider) {
-                    Provider.XNNPACK -> {
-                        val xnnThreads = if (threads <= 0) defaultCpuThreads() else threads
-                        addXnnpack(mapOf("intra_op_num_threads" to xnnThreads.toString()))
-                        setIntraOpNumThreads(1)
-                    }
-                    Provider.NNAPI -> {
-                        // Prefer accelerator partitions; fall back to ORT CPU for the rest.
-                        addNnapi(EnumSet.of(NNAPIFlags.CPU_DISABLED))
-                        if (threads > 0) setIntraOpNumThreads(threads)
-                    }
-                    Provider.CPU -> {
-                        if (threads > 0) setIntraOpNumThreads(threads)
-                    }
-                }
-                if (config.useGlobalThreadPool && globalPoolConfigured) {
-                    disablePerSessionThreads()
-                }
-                config.allowSpinning?.let { spinning ->
-                    addConfigEntry("session.intra_op.allow_spinning", if (spinning) "1" else "0")
-                }
-                if (config.enableProfiling && profilePath != null) {
-                    enableProfiling(profilePath)
-                }
-            }
-        }
-
-        fun defaultCpuThreads(): Int = Runtime.getRuntime().availableProcessors().coerceAtMost(4)
-
-        private fun environmentFor(config: RuntimeConfig): OrtEnvironment {
-            if (config.useGlobalThreadPool && !globalPoolConfigured) {
-                val threads = if (config.intraOpThreads > 0) {
-                    config.intraOpThreads
-                } else {
-                    defaultCpuThreads()
-                }
-                return try {
-                    OrtEnvironment.ThreadingOptions().use { threading ->
-                        threading.setGlobalIntraOpNumThreads(threads)
-                        threading.setGlobalInterOpNumThreads(1)
-                        config.allowSpinning?.let { threading.setGlobalSpinControl(it) }
-                        globalPoolConfigured = true
-                        OrtEnvironment.getEnvironment(
-                            OrtLoggingLevel.ORT_LOGGING_LEVEL_WARNING,
-                            "tensorspeak",
-                            threading,
-                        )
-                    }
-                } catch (error: Exception) {
-                    // Environment already exists without a global pool - fall back.
-                    Log.w(TAG, "global ORT thread pool unavailable: ${error.message}")
-                    OrtEnvironment.getEnvironment()
-                }
-            }
-            return OrtEnvironment.getEnvironment()
-        }
+        private const val TAG = "InflectEngine"
 
         /**
          * Loads both graphs for [variant] and the shared symbol table.
@@ -424,13 +329,13 @@ class OnnxTts private constructor(
             context: Context,
             variant: ModelVariant = ModelPreferences.get(context),
             phonemes: PhonemeSource = EspeakPhonemeSource(context),
-            provider: Provider = Provider.CPU,
+            provider: OrtProvider = OrtProvider.CPU,
             useFileBackedSessions: Boolean = true,
             config: RuntimeConfig = RuntimeConfig(provider = provider),
             graphDirectory: File? = null,
-        ): OnnxTts = withContext(Dispatchers.IO) {
+        ): InflectEngine = withContext(Dispatchers.IO) {
             val assets = context.assets
-            val env = environmentFor(config)
+            val env = OrtRuntime.environmentFor(config)
 
             val packManager = ModelPackManager(context)
             val resolvedDirectory = graphDirectory ?: packManager.installedDirectory(variant)
@@ -449,7 +354,7 @@ class OnnxTts private constructor(
                 val profilePath = profileDir?.let {
                     File(it, "${config.profileFilePrefix ?: variant.id}-$name").absolutePath
                 }
-                val options = sessionOptions(config, profilePath)
+                val options = OrtRuntime.sessionOptions(config, profilePath)
                 try {
                     if (resolvedDirectory != null) {
                         val onnx = File(resolvedDirectory, name)
@@ -488,7 +393,7 @@ class OnnxTts private constructor(
                     "spin=${config.allowSpinning} globalPool=${config.useGlobalThreadPool} " +
                     "nativeHeap=${Debug.getNativeHeapAllocatedSize() / 1_000_000}MB",
             )
-            OnnxTts(env, durationSession, decodeSession, tokenizer, phonemes, variant, config)
+            InflectEngine(env, durationSession, decodeSession, tokenizer, phonemes, variant, config)
         }
 
         private fun materializeAsset(context: Context, assetPath: String): File {

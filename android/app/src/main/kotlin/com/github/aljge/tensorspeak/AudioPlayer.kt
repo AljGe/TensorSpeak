@@ -9,10 +9,10 @@ import java.io.Closeable
 class AudioPlayer : Closeable {
 
     private var track: AudioTrack? = null
-    private var sampleRateHz: Int = OnnxTts.SAMPLE_RATE
+    private var sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ
 
     /** Blocking play of a complete waveform (tests / short clips). */
-    fun play(waveform: FloatArray, sampleRate: Int = OnnxTts.SAMPLE_RATE) {
+    fun play(waveform: FloatArray, sampleRate: Int = DEFAULT_SAMPLE_RATE_HZ) {
         // Stream in chunks — MODE_STATIC fails on large Deepgram replies and some OEMs
         // reject oversized static buffers.
         startStreaming(sampleRate)
@@ -23,7 +23,7 @@ class AudioPlayer : Closeable {
      * Open a streaming track so the first decoded chunk can start before the rest of the
      * utterance is ready. Returns false from [write] if the track was stopped.
      */
-    fun startStreaming(sampleRate: Int = OnnxTts.SAMPLE_RATE): Boolean {
+    fun startStreaming(sampleRate: Int = DEFAULT_SAMPLE_RATE_HZ): Boolean {
         stop()
         sampleRateHz = sampleRate
         val newTrack = buildTrack(

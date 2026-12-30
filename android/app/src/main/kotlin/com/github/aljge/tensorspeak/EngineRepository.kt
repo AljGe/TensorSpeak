@@ -6,20 +6,49 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Process-wide, reference-counted [OnnxTts] cache so the settings activity and the system
- * TTS service do not both open the same ~16-38 MB graph pair.
+ * Process-wide, reference-counted [LocalTtsEngine] cache so the settings activity and the system
+ * TTS service do not both load the same model.
  */
 object EngineRepository {
-    private val mutex = Mutex()
-    private var engine: OnnxTts? = null
-    private var holders = 0
-    private var runtimeConfig: RuntimeConfig = RuntimeConfig.DEFAULT
+    private val cache = EngineCache()
 
     suspend fun acquire(
         context: Context,
         variant: ModelVariant = ModelPreferences.get(context),
         config: RuntimeConfig = ModelPreferences.runtimeConfig(context),
-    ): OnnxTts = mutex.withLock {
+    ): LocalTtsEngine = cache.acquire(variant, config) {
+        openLocalEngine(context.applicationContext, variant, config)
+    }
+
+    fun acquireBlocking(
+        context: Context,
+        variant: ModelVariant = ModelPreferences.get(context),
+        config: RuntimeConfig = ModelPreferences.runtimeConfig(context),
+    ): LocalTtsEngine = runBlocking { acquire(context, variant, config) }
+
+    suspend fun release(instance: LocalTtsEngine) = cache.release(instance)
+
+    fun releaseBlocking(instance: LocalTtsEngine) = runBlocking { release(instance) }
+}
+
+/**
+ * The cache behind [EngineRepository], free of Android types so it can be tested on the JVM.
+ *
+ * Holds one engine at a time: acquiring a different variant or config closes the current one
+ * even if it still has holders.
+ */
+internal class EngineCache {
+    private val mutex = Mutex()
+    private var engine: LocalTtsEngine? = null
+    private var holders = 0
+    private var runtimeConfig: RuntimeConfig = RuntimeConfig.DEFAULT
+
+    /** [open] runs only on a miss, after the previous engine has been closed. */
+    suspend fun acquire(
+        variant: ModelVariant,
+        config: RuntimeConfig,
+        open: suspend () -> LocalTtsEngine,
+    ): LocalTtsEngine = mutex.withLock {
         val current = engine
         if (current != null &&
             current.variant == variant &&
@@ -32,24 +61,13 @@ object EngineRepository {
         engine = null
         holders = 0
         runtimeConfig = config
-        val created = OnnxTts.fromAssets(
-            context = context.applicationContext,
-            variant = variant,
-            phonemes = EspeakPhonemeSource(context.applicationContext),
-            config = config,
-        )
+        val created = open()
         engine = created
         holders = 1
         created
     }
 
-    fun acquireBlocking(
-        context: Context,
-        variant: ModelVariant = ModelPreferences.get(context),
-        config: RuntimeConfig = ModelPreferences.runtimeConfig(context),
-    ): OnnxTts = runBlocking { acquire(context, variant, config) }
-
-    suspend fun release(instance: OnnxTts) = mutex.withLock {
+    suspend fun release(instance: LocalTtsEngine): Unit = mutex.withLock {
         if (engine !== instance) {
             instance.close()
             return
@@ -60,6 +78,4 @@ object EngineRepository {
             engine = null
         }
     }
-
-    fun releaseBlocking(instance: OnnxTts) = runBlocking { release(instance) }
 }

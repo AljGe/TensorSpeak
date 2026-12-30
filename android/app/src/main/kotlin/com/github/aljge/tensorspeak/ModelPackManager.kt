@@ -14,7 +14,7 @@ import okhttp3.Request
 
 /**
  * Downloads Inflect ONNX packs from the matching GitHub Release, verifies SHA-256, and
- * installs them under `filesDir/models/<variant>/` for [OnnxTts] file-backed sessions.
+ * installs them under `filesDir/models/<variant>/` for [InflectEngine] file-backed sessions.
  *
  * Stamp file content is the expected zip SHA-256 from [ModelManifest], so an app upgrade
  * that ships a new manifest re-downloads when the user installs again (or when
@@ -52,7 +52,7 @@ class ModelPackManager(
     }
 
     /**
-     * Directory to pass as [OnnxTts] `graphDirectory` when a pack is installed; null if the
+     * Directory to pass as [InflectEngine] `graphDirectory` when a pack is installed; null if the
      * caller should try APK assets or raise [ModelPackMissingException].
      */
     fun installedDirectory(variant: ModelVariant): File? =

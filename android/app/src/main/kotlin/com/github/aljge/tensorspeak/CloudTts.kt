@@ -45,7 +45,7 @@ class CloudTts(
         is CloudVoiceSelection.OpenAi,
         is CloudVoiceSelection.Deepgram,
         is CloudVoiceSelection.ElevenLabs,
-        -> OnnxTts.SAMPLE_RATE
+        -> DEFAULT_SAMPLE_RATE_HZ
         is CloudVoiceSelection.Custom -> null
     }
 
@@ -58,7 +58,7 @@ class CloudTts(
         chunkLimit: Int = Int.MAX_VALUE,
     ): Result {
         val pieces = mutableListOf<FloatArray>()
-        var sampleRate = OnnxTts.SAMPLE_RATE
+        var sampleRate = DEFAULT_SAMPLE_RATE_HZ
         synthesizeStreaming(
             text,
             speed,
@@ -106,7 +106,7 @@ class CloudTts(
             TextChunker.split(normalized, limit = limit, firstChunkLimit = firstLimit)
         }
 
-        var sampleRate = knownSampleRateHz(selection) ?: OnnxTts.SAMPLE_RATE
+        var sampleRate = knownSampleRateHz(selection) ?: DEFAULT_SAMPLE_RATE_HZ
         for ((index, chunk) in chunks.withIndex()) {
             if (!shouldContinue()) break
             if (index > 0) {

@@ -26,7 +26,7 @@ class MainActivity : FragmentActivity() {
 
     private val player = AudioPlayer()
     private val cloudPreview = CloudTts()
-    var tts: OnnxTts? = null
+    var tts: LocalTtsEngine? = null
         private set
     private var loadingModel = false
     var installingPack: ModelVariant? = null
@@ -140,12 +140,14 @@ class MainActivity : FragmentActivity() {
                 var samples = 0
                 val variation = ModelPreferences.variation(this@MainActivity, engine.variant)
                 val profile = ModelPreferences.latencyProfile(this@MainActivity)
-                player.startStreaming()
+                player.startStreaming(engine.sampleRate)
                 engine.synthesizeStreaming(
-                    text = text,
-                    variation = variation,
-                    firstChunkLimit = profile.firstChunkLimit,
-                    chunkLimit = profile.chunkLimit,
+                    SpeechRequest(
+                        text = text,
+                        variation = variation,
+                        firstChunkLimit = profile.firstChunkLimit,
+                        chunkLimit = profile.chunkLimit,
+                    ),
                 ) { audio ->
                     if (firstAudioMs < 0L) {
                         firstAudioMs = System.currentTimeMillis() - started
@@ -154,7 +156,7 @@ class MainActivity : FragmentActivity() {
                     player.write(audio)
                 }
                 val elapsed = System.currentTimeMillis() - started
-                val seconds = samples.toFloat() / OnnxTts.SAMPLE_RATE
+                val seconds = samples.toFloat() / engine.sampleRate
                 val message = getString(R.string.synthesized, seconds, elapsed)
                 publishStatus(message)
                 status.text = message
@@ -296,15 +298,17 @@ class MainActivity : FragmentActivity() {
                         val profile = ModelPreferences.latencyProfile(this@MainActivity)
                         var started = false
                         active.synthesizeStreaming(
-                            text = PREVIEW_TEXT,
-                            variation = variation,
-                            firstChunkLimit = profile.firstChunkLimit,
-                            chunkLimit = profile.chunkLimit,
+                            SpeechRequest(
+                                text = PREVIEW_TEXT,
+                                variation = variation,
+                                firstChunkLimit = profile.firstChunkLimit,
+                                chunkLimit = profile.chunkLimit,
+                            ),
                             shouldContinue = { generation == previewGeneration },
                         ) { audio ->
                             if (generation != previewGeneration) return@synthesizeStreaming false
                             if (!started) {
-                                player.startStreaming(OnnxTts.SAMPLE_RATE)
+                                player.startStreaming(active.sampleRate)
                                 started = true
                             }
                             player.write(audio)
@@ -337,7 +341,7 @@ class MainActivity : FragmentActivity() {
                 tts = try {
                     EngineRepository.acquire(this@MainActivity, variant, config)
                 } catch (error: Exception) {
-                    if (config.provider == OnnxTts.Provider.CPU) throw error
+                    if (config.provider == OrtProvider.CPU) throw error
                     ModelPreferences.setExecutionBackend(this@MainActivity, ExecutionBackend.CPU)
                     engineFragment()?.setBackendSelection(ExecutionBackend.CPU)
                     EngineRepository.acquire(

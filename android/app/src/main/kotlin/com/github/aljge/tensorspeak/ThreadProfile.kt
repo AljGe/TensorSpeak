@@ -1,12 +1,12 @@
 package com.github.aljge.tensorspeak
 
 /**
- * Optional CPU intra-op thread override. [AUTO] keeps [OnnxTts.defaultCpuThreads].
+ * Optional CPU intra-op thread override. [AUTO] keeps [OrtRuntime.defaultCpuThreads].
  */
 enum class ThreadProfile(
     val id: String,
     val label: String,
-    /** `null` means use [OnnxTts.defaultCpuThreads]; `0` means ORT default. */
+    /** `null` means use [OrtRuntime.defaultCpuThreads]; `0` means ORT default. */
     val intraOpThreads: Int?,
 ) {
     AUTO("auto", "Threads · auto (default)", null),
@@ -14,7 +14,7 @@ enum class ThreadProfile(
     T4("t4", "Experimental · 4 threads", 4),
     T6("t6", "Experimental · 6 threads", 6);
 
-    fun resolve(): Int = intraOpThreads ?: OnnxTts.defaultCpuThreads()
+    fun resolve(): Int = intraOpThreads ?: OrtRuntime.defaultCpuThreads()
 
     companion object {
         val DEFAULT = AUTO

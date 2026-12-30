@@ -16,7 +16,7 @@ internal object PcmConverter {
      */
     fun edgeFadeAndClip(
         waveform: FloatArray,
-        sampleRate: Int = OnnxTts.SAMPLE_RATE,
+        sampleRate: Int = DEFAULT_SAMPLE_RATE_HZ,
         milliseconds: Float = 5.0f,
     ): FloatArray {
         val frames = minOf(

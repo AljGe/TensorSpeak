@@ -24,7 +24,7 @@ import kotlinx.coroutines.runBlocking
  */
 class TensorSpeakTtsService : TextToSpeechService() {
 
-    private var engine: OnnxTts? = null
+    private var engine: LocalTtsEngine? = null
     private val cloudTts = CloudTts()
 
     @Volatile
@@ -100,13 +100,13 @@ class TensorSpeakTtsService : TextToSpeechService() {
                             val variation = ModelPreferences.variation(applicationContext, warmed.variant)
                             val profile = ModelPreferences.latencyProfile(applicationContext)
                             warmed.synthesizeStreaming(
-                                text = "Warm up.",
-                                speed = 1.0f,
-                                variation = variation,
-                                seed = 1L,
-                                firstChunkLimit = profile.firstChunkLimit,
-                                chunkLimit = profile.chunkLimit,
-                                shouldContinue = { true },
+                                SpeechRequest(
+                                    text = "Warm up.",
+                                    variation = variation,
+                                    seed = 1L,
+                                    firstChunkLimit = profile.firstChunkLimit,
+                                    chunkLimit = profile.chunkLimit,
+                                ),
                             ) { true }
                         }
                         warmedKey = key
@@ -138,7 +138,7 @@ class TensorSpeakTtsService : TextToSpeechService() {
 
         val text = request.charSequenceText?.toString().orEmpty()
         if (text.isBlank()) {
-            callback.start(OnnxTts.SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
+            callback.start(DEFAULT_SAMPLE_RATE_HZ, AudioFormat.ENCODING_PCM_16BIT, 1)
             callback.done()
             return
         }
@@ -186,18 +186,20 @@ class TensorSpeakTtsService : TextToSpeechService() {
 
             // start() before synthesis, so the framework opens the audio path while the
             // first chunk is still decoding rather than after the last one finishes.
-            callback.start(OnnxTts.SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
+            callback.start(engine.sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1)
 
             var delivered = true
             val variation = ModelPreferences.variation(applicationContext, engine.variant)
             val profile = ModelPreferences.latencyProfile(applicationContext)
             runBlocking {
                 engine.synthesizeStreaming(
-                    text = text,
-                    speed = speed,
-                    variation = variation,
-                    firstChunkLimit = profile.firstChunkLimit,
-                    chunkLimit = profile.chunkLimit,
+                    SpeechRequest(
+                        text = text,
+                        speed = speed,
+                        variation = variation,
+                        firstChunkLimit = profile.firstChunkLimit,
+                        chunkLimit = profile.chunkLimit,
+                    ),
                     shouldContinue = { !stopRequested },
                 ) { audio ->
                     streamPcm(audio, callback).also { delivered = it }
@@ -253,7 +255,7 @@ class TensorSpeakTtsService : TextToSpeechService() {
                 }
             }
             if (!started) {
-                callback.start(OnnxTts.SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1)
+                callback.start(DEFAULT_SAMPLE_RATE_HZ, AudioFormat.ENCODING_PCM_16BIT, 1)
                 callback.done()
                 return
             }
@@ -296,7 +298,7 @@ class TensorSpeakTtsService : TextToSpeechService() {
     }
 
     @Synchronized
-    private fun requireEngine(variantOverride: ModelVariant? = null): OnnxTts {
+    private fun requireEngine(variantOverride: ModelVariant? = null): LocalTtsEngine {
         val preferred = variantOverride ?: ModelPreferences.get(applicationContext)
         val config = ModelPreferences.runtimeConfig(applicationContext)
         engine?.let { current ->
@@ -310,7 +312,7 @@ class TensorSpeakTtsService : TextToSpeechService() {
         } catch (error: ModelPackMissingException) {
             throw error
         } catch (error: Exception) {
-            if (config.provider == OnnxTts.Provider.CPU) throw error
+            if (config.provider == OrtProvider.CPU) throw error
             Log.w(TAG, "${config.provider} unavailable, falling back to CPU", error)
             ModelPreferences.setExecutionBackend(applicationContext, ExecutionBackend.CPU)
             EngineRepository.acquireBlocking(
@@ -323,7 +325,7 @@ class TensorSpeakTtsService : TextToSpeechService() {
         return created
     }
 
-    private fun engineKey(engine: OnnxTts): String =
+    private fun engineKey(engine: LocalTtsEngine): String =
         "${engine.variant.id}/${engine.runtimeConfig}"
 
     private fun isEnglish(lang: String?): Boolean =

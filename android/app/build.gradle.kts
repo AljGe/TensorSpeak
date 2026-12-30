@@ -74,7 +74,7 @@ android {
 
     androidResources {
         // Keep the ONNX graphs uncompressed so extraction to app storage is a direct copy.
-        // Session loading itself is configured in OnnxTts (file-backed by default).
+        // Session loading itself is configured in InflectEngine (file-backed by default).
         noCompress += "onnx"
     }
 

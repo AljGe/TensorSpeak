@@ -33,7 +33,7 @@ under the GNU General Public License v3.0 or later - see [LICENSE](LICENSE).
 - **License:** MIT
 - **Copyright:** Copyright (c) Microsoft Corporation
 - **Used as:** On-device inference for the Inflect duration and decode graphs
-  (`OnnxTts.kt`).
+  (`InflectEngine.kt`).
 
 ```
 MIT License

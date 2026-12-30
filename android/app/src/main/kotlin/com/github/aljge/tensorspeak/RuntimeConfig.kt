@@ -7,9 +7,9 @@ package com.github.aljge.tensorspeak
  * [SynthesisBenchmark] sweeps alternatives before changing production values.
  */
 data class RuntimeConfig(
-    val provider: OnnxTts.Provider = OnnxTts.Provider.CPU,
+    val provider: OrtProvider = OrtProvider.CPU,
     /** Intra-op worker count. `0` leaves ORT's default. Capped for energy on phones. */
-    val intraOpThreads: Int = OnnxTts.defaultCpuThreads(),
+    val intraOpThreads: Int = OrtRuntime.defaultCpuThreads(),
     /**
      * When true, both sessions disable per-session pools and share the process-wide ORT
      * pool created with [OrtEnvironment] threading options. Only takes effect if the

@@ -7,11 +7,11 @@ package com.github.aljge.tensorspeak
 enum class ExecutionBackend(
     val id: String,
     val label: String,
-    val provider: OnnxTts.Provider,
+    val provider: OrtProvider,
 ) {
-    CPU("cpu", "CPU (default)", OnnxTts.Provider.CPU),
-    XNNPACK("xnnpack", "Experimental · XNNPACK", OnnxTts.Provider.XNNPACK),
-    NNAPI("nnapi", "Experimental · NNAPI", OnnxTts.Provider.NNAPI);
+    CPU("cpu", "CPU (default)", OrtProvider.CPU),
+    XNNPACK("xnnpack", "Experimental · XNNPACK", OrtProvider.XNNPACK),
+    NNAPI("nnapi", "Experimental · NNAPI", OrtProvider.NNAPI);
 
     companion object {
         val DEFAULT = CPU

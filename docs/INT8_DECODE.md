@@ -11,7 +11,7 @@ Artifacts: `out/experimental-int8/` (gitignored). Tooling: [`scripts/quantize_de
 | `duration.onnx` | No (FP32) | Timing errors become audible duration drift |
 | `decode.onnx` | Static QDQ INT8 | Size + decode latency candidate |
 
-I/O tensor names/dtypes are unchanged, so Kotlin needs no pipeline changes for a drop-in swap via `OnnxTts.fromAssets(..., graphDirectory=...)`.
+I/O tensor names/dtypes are unchanged, so Kotlin needs no pipeline changes for a drop-in swap via `InflectEngine.fromAssets(..., graphDirectory=...)`.
 
 ## Gate A — size
 

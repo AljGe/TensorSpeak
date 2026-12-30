@@ -6,10 +6,13 @@ import android.os.Debug
 import android.os.PowerManager
 import android.util.Log
 import com.github.aljge.tensorspeak.EspeakPhonemeSource
+import com.github.aljge.tensorspeak.InflectEngine
 import com.github.aljge.tensorspeak.ModelVariant
-import com.github.aljge.tensorspeak.OnnxTts
+import com.github.aljge.tensorspeak.OrtProvider
+import com.github.aljge.tensorspeak.OrtRuntime
 import com.github.aljge.tensorspeak.PcmConverter
 import com.github.aljge.tensorspeak.RuntimeConfig
+import com.github.aljge.tensorspeak.SpeechRequest
 import com.github.aljge.tensorspeak.TextChunker
 import com.github.aljge.tensorspeak.TextNormalizer
 import java.io.File
@@ -108,9 +111,9 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         data class CompareBackends(
             val variant: ModelVariant,
             val configs: List<RuntimeConfig> = listOf(
-                RuntimeConfig(provider = OnnxTts.Provider.CPU),
-                RuntimeConfig(provider = OnnxTts.Provider.XNNPACK),
-                RuntimeConfig(provider = OnnxTts.Provider.NNAPI),
+                RuntimeConfig(provider = OrtProvider.CPU),
+                RuntimeConfig(provider = OrtProvider.XNNPACK),
+                RuntimeConfig(provider = OrtProvider.NNAPI),
             ),
         ) : BenchmarkSpec() {
             override val title: String = "compare-backends"
@@ -120,7 +123,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         data class FullProviders(
             val shuffle: Boolean = true,
             val includeListening: (RuntimeConfig) -> Boolean = {
-                it.provider == OnnxTts.Provider.CPU
+                it.provider == OrtProvider.CPU
             },
             val probeExperimentalGraphDir: Boolean = true,
         ) : BenchmarkSpec() {
@@ -150,7 +153,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         model = Build.MODEL,
         sdk = Build.VERSION.SDK_INT,
         cores = Runtime.getRuntime().availableProcessors(),
-        cpuThreadsDefault = OnnxTts.defaultCpuThreads(),
+        cpuThreadsDefault = OrtRuntime.defaultCpuThreads(),
         thermal = thermalLabel(),
     )
 
@@ -159,7 +162,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         onProgress: (BenchmarkProgress) -> Unit = {},
         shouldContinue: () -> Boolean = { true },
         onLine: (String) -> Unit = { Log.i(TAG, it) },
-        activeEngine: (OnnxTts?) -> Unit = {},
+        activeEngine: (InflectEngine?) -> Unit = {},
     ): BenchmarkReport = withContext(Dispatchers.Default) {
         val device = deviceInfo()
         val lines = mutableListOf<String>()
@@ -227,9 +230,9 @@ class SynthesisBenchmarkRunner(private val context: Context) {
                     if (spec.shuffle) it.shuffled() else it
                 }
                 val configs = listOf(
-                    RuntimeConfig(provider = OnnxTts.Provider.CPU),
-                    RuntimeConfig(provider = OnnxTts.Provider.XNNPACK),
-                    RuntimeConfig(provider = OnnxTts.Provider.NNAPI),
+                    RuntimeConfig(provider = OrtProvider.CPU),
+                    RuntimeConfig(provider = OrtProvider.XNNPACK),
+                    RuntimeConfig(provider = OrtProvider.NNAPI),
                 ).let { if (spec.shuffle) it.shuffled() else it }
                 for (variant in variants) {
                     for (config in configs) {
@@ -256,19 +259,19 @@ class SynthesisBenchmarkRunner(private val context: Context) {
             is BenchmarkSpec.CpuThreading -> {
                 val configs = buildList {
                     for (threads in listOf(1, 2, 3, 4, 6, 0)) {
-                        add(RuntimeConfig(provider = OnnxTts.Provider.CPU, intraOpThreads = threads))
+                        add(RuntimeConfig(provider = OrtProvider.CPU, intraOpThreads = threads))
                     }
                     add(
                         RuntimeConfig(
-                            provider = OnnxTts.Provider.CPU,
-                            intraOpThreads = OnnxTts.defaultCpuThreads(),
+                            provider = OrtProvider.CPU,
+                            intraOpThreads = OrtRuntime.defaultCpuThreads(),
                             allowSpinning = false,
                         ),
                     )
                     add(
                         RuntimeConfig(
-                            provider = OnnxTts.Provider.CPU,
-                            intraOpThreads = OnnxTts.defaultCpuThreads(),
+                            provider = OrtProvider.CPU,
+                            intraOpThreads = OrtRuntime.defaultCpuThreads(),
                             useGlobalThreadPool = true,
                         ),
                     )
@@ -328,7 +331,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         onProgress: (BenchmarkProgress) -> Unit,
         shouldContinue: () -> Boolean,
         emit: (String) -> Unit,
-        activeEngine: (OnnxTts?) -> Unit,
+        activeEngine: (InflectEngine?) -> Unit,
     ) {
         val label = configLabel(variant, config)
         onProgress(
@@ -342,7 +345,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         val beforeNative = Debug.getNativeHeapAllocatedSize()
         val engine = try {
             val started = System.nanoTime()
-            val created = OnnxTts.fromAssets(
+            val created = InflectEngine.fromAssets(
                 context = context,
                 variant = variant,
                 phonemes = EspeakPhonemeSource(context),
@@ -424,7 +427,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
     private suspend fun runExperimentalGraphDir(
         emit: (String) -> Unit,
         shouldContinue: () -> Boolean,
-        activeEngine: (OnnxTts?) -> Unit,
+        activeEngine: (InflectEngine?) -> Unit,
     ) {
         runExperimentalGraphCompare(
             caseFilter = setOf("Short"),
@@ -441,7 +444,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         repeats: Int,
         emit: (String) -> Unit,
         shouldContinue: () -> Boolean,
-        activeEngine: (OnnxTts?) -> Unit,
+        activeEngine: (InflectEngine?) -> Unit,
         onProgress: (BenchmarkProgress) -> Unit,
     ) {
         val experimental = File(context.getExternalFilesDir(null), "experimental-ort")
@@ -472,7 +475,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
                 val beforeNative = Debug.getNativeHeapAllocatedSize()
                 val engine = try {
                     val started = System.nanoTime()
-                    val created = OnnxTts.fromAssets(
+                    val created = InflectEngine.fromAssets(
                         context = context,
                         variant = variant,
                         phonemes = EspeakPhonemeSource(context),
@@ -540,7 +543,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
     }
 
     private suspend fun runListeningMatrix(
-        engine: OnnxTts,
+        engine: InflectEngine,
         emit: (String) -> Unit,
         shouldContinue: () -> Boolean,
     ) {
@@ -566,7 +569,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
     }
 
     private suspend fun measure(
-        engine: OnnxTts,
+        engine: InflectEngine,
         text: String,
         shouldContinue: () -> Boolean,
         speed: Float = 1.0f,
@@ -576,11 +579,9 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         var firstAudioNs = 0L
         var samples = 0L
         var chunkCount = 0
-        var firstStages: OnnxTts.StageTimings? = null
+        var firstStages: InflectEngine.StageTimings? = null
         engine.synthesizeStreaming(
-            text,
-            speed = speed,
-            variation = variation,
+            SpeechRequest(text, speed = speed, variation = variation),
             shouldContinue = shouldContinue,
             onChunkTiming = { stages ->
                 if (firstStages == null) firstStages = stages
@@ -593,16 +594,16 @@ class SynthesisBenchmarkRunner(private val context: Context) {
             true
         }
         if (chunkCount > 1) {
-            val slackMs = (samples.toDouble() / OnnxTts.SAMPLE_RATE) * 1000.0 -
+            val slackMs = (samples.toDouble() / engine.sampleRate) * 1000.0 -
                 ((System.nanoTime() - firstAudioNs) / 1e6)
             Log.i(TAG, "chunkSlack=${"%.0f".format(slackMs)}ms for $chunkCount chunks")
         }
-        val stages = firstStages ?: OnnxTts.StageTimings()
+        val stages = firstStages ?: InflectEngine.StageTimings()
         val firstNs = if (firstAudioNs > 0L) firstAudioNs else System.nanoTime()
         return BenchmarkSample(
             ttfaMs = (firstNs - started) / 1e6,
             totalMs = (System.nanoTime() - started) / 1e6,
-            audioSeconds = samples.toDouble() / OnnxTts.SAMPLE_RATE,
+            audioSeconds = samples.toDouble() / engine.sampleRate,
             normalizeMs = stages.normalizeMs,
             phonemeMs = stages.phonemeMs,
             tokenCount = stages.tokenCount,
@@ -615,7 +616,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
     }
 
     private suspend fun measureServicePath(
-        engine: OnnxTts,
+        engine: InflectEngine,
         text: String,
         shouldContinue: () -> Boolean,
     ): BenchmarkSample {
@@ -625,7 +626,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         var checksum = 0
         val scratch = ByteArray(8192)
         engine.synthesizeStreaming(
-            text,
+            SpeechRequest(text),
             shouldContinue = shouldContinue,
         ) { audio ->
             if (!shouldContinue()) return@synthesizeStreaming false
@@ -645,7 +646,7 @@ class SynthesisBenchmarkRunner(private val context: Context) {
         return BenchmarkSample(
             ttfaMs = (firstNs - started) / 1e6,
             totalMs = (System.nanoTime() - started) / 1e6,
-            audioSeconds = samples.toDouble() / OnnxTts.SAMPLE_RATE,
+            audioSeconds = samples.toDouble() / engine.sampleRate,
         )
     }
 
