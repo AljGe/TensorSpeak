@@ -16,8 +16,8 @@ android {
         applicationId = "com.github.aljge.tensorspeak"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.3.8"
+        versionCode = 13
+        versionName = "0.4.0-beta.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // ABI set lives in splits{} below — AGP forbids combining that with ndk.abiFilters.
