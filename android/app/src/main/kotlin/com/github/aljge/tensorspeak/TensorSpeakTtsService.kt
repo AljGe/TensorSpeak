@@ -303,9 +303,9 @@ class TensorSpeakTtsService : TextToSpeechService() {
         val config = ModelPreferences.runtimeConfig(applicationContext)
         engine?.let { current ->
             if (current.variant == preferred && current.runtimeConfig == config) return current
-            EngineRepository.releaseBlocking(current)
             engine = null
             warmedKey = null
+            EngineRepository.releaseBlocking(current)
         }
         val created = try {
             EngineRepository.acquireBlocking(applicationContext, preferred, config)

@@ -2,6 +2,7 @@ package com.github.aljge.tensorspeak
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.os.Debug
@@ -10,7 +11,11 @@ import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.util.Random
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -45,6 +50,10 @@ class InflectEngine private constructor(
     override val sampleRate: Int = SAMPLE_RATE
 
     private val activeRunOptions = AtomicReference<OrtSession.RunOptions?>(null)
+    private val closed = AtomicBoolean(false)
+
+    /** Read while running the graphs, written to close them: ORT does not guard against both. */
+    private val sessionLock = ReentrantReadWriteLock()
 
     data class StageTimings(
         val normalizeMs: Double = 0.0,
@@ -190,12 +199,28 @@ class InflectEngine private constructor(
         shouldContinue: () -> Boolean = { true },
     ): FloatArray = synthesizeTokensTimed(tokens, speed, variation, seed, shouldContinue).first
 
+    /** Empty audio if the engine is closed before or during the run. */
     private fun synthesizeTokensTimed(
         tokens: LongArray,
-        speed: Float = 1.0f,
-        variation: Float? = null,
-        seed: Long = 0L,
-        shouldContinue: () -> Boolean = { true },
+        speed: Float,
+        variation: Float?,
+        seed: Long,
+        shouldContinue: () -> Boolean,
+    ): Pair<FloatArray, StageTimings> = sessionLock.read {
+        try {
+            runGraphs(tokens, speed, variation, seed) { !closed.get() && shouldContinue() }
+        } catch (error: OrtException) {
+            if (!closed.get()) throw error
+            FloatArray(0) to StageTimings()
+        }
+    }
+
+    private fun runGraphs(
+        tokens: LongArray,
+        speed: Float,
+        variation: Float?,
+        seed: Long,
+        shouldContinue: () -> Boolean,
     ): Pair<FloatArray, StageTimings> {
         val selectedVariation = variation ?: variant.defaultVariation
         val closeables = mutableListOf<OnnxTensor>()
@@ -297,8 +322,14 @@ class InflectEngine private constructor(
         return FloatArray(count) { random.nextGaussian().toFloat() }
     }
 
+    /** Aborts and waits for any run in progress. Closing twice is harmless. */
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         requestStop()
+        sessionLock.write { closeSessions() }
+    }
+
+    private fun closeSessions() {
         runCatching {
             if (runtimeConfig.enableProfiling) {
                 Log.i(TAG, "duration profile: ${duration.endProfiling()}")

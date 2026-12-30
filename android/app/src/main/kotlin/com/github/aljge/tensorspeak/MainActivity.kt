@@ -12,8 +12,11 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.ChipGroup
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -28,6 +31,7 @@ class MainActivity : FragmentActivity() {
     private val cloudPreview = CloudTts()
     var tts: LocalTtsEngine? = null
         private set
+    private val engineSwitch = Mutex()
     private var loadingModel = false
     var installingPack: ModelVariant? = null
         private set
@@ -279,21 +283,10 @@ class MainActivity : FragmentActivity() {
                     }
                     is VoiceTarget.OnDevice -> {
                         status.text = getString(R.string.preview_playing)
-                        val engine = tts
-                            ?: EngineRepository.acquire(
-                                this@MainActivity,
-                                target.variant,
-                                ModelPreferences.runtimeConfig(this@MainActivity),
-                            ).also { tts = it }
-                        if (engine.variant != target.variant) {
-                            EngineRepository.release(engine)
-                            tts = EngineRepository.acquire(
-                                this@MainActivity,
-                                target.variant,
-                                ModelPreferences.runtimeConfig(this@MainActivity),
-                            )
-                        }
-                        val active = tts ?: error("engine unavailable")
+                        val active = switchEngine(
+                            target.variant,
+                            ModelPreferences.runtimeConfig(this@MainActivity),
+                        )
                         val variation = ModelPreferences.variation(this@MainActivity, active.variant)
                         val profile = ModelPreferences.latencyProfile(this@MainActivity)
                         var started = false
@@ -327,6 +320,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Makes [tts] the engine for [variant] and [config], letting go of the previous one first.
+     * Serialized, so overlapping switches cannot release an engine twice or lose track of one.
+     */
+    private suspend fun switchEngine(variant: ModelVariant, config: RuntimeConfig): LocalTtsEngine =
+        engineSwitch.withLock {
+            val previous = tts
+            if (previous?.variant == variant && previous.runtimeConfig == config) return previous
+            tts = null
+            previous?.let { EngineRepository.release(it) }
+            EngineRepository.acquire(this, variant, config).also { tts = it }
+        }
+
     fun reloadEngine(onDone: (() -> Unit)? = null) {
         loadingModel = true
         setSpeakEnabled(false)
@@ -335,20 +341,16 @@ class MainActivity : FragmentActivity() {
         publishStatus(getString(R.string.model_loading, "${variant.label} / ${backend.label}"))
         lifecycleScope.launch {
             try {
-                tts?.let { EngineRepository.release(it) }
-                tts = null
                 val config = ModelPreferences.runtimeConfig(this@MainActivity)
-                tts = try {
-                    EngineRepository.acquire(this@MainActivity, variant, config)
+                try {
+                    switchEngine(variant, config)
+                } catch (error: CancellationException) {
+                    throw error
                 } catch (error: Exception) {
                     if (config.provider == OrtProvider.CPU) throw error
                     ModelPreferences.setExecutionBackend(this@MainActivity, ExecutionBackend.CPU)
                     engineFragment()?.setBackendSelection(ExecutionBackend.CPU)
-                    EngineRepository.acquire(
-                        this@MainActivity,
-                        variant,
-                        ModelPreferences.runtimeConfig(this@MainActivity),
-                    )
+                    switchEngine(variant, ModelPreferences.runtimeConfig(this@MainActivity))
                 }
                 publishStatus(readyLabel())
                 setSpeakEnabled(true)

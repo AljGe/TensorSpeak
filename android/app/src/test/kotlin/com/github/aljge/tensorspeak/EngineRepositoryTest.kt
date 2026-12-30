@@ -1,5 +1,7 @@
 package com.github.aljge.tensorspeak
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -52,67 +54,100 @@ class EngineRepositoryTest {
     }
 
     @Test
-    fun `changed variant closes the held engine before opening the new one`() = runTest {
+    fun `switching variant keeps the old engine open until its last holder releases it`() = runTest {
         val micro = acquire(ModelVariant.MICRO)
         acquire(ModelVariant.MICRO)
+        val nano = acquire(ModelVariant.NANO)
 
-        var closesWhenOpened = -1
-        val nano = cache.acquire(ModelVariant.NANO, twoThreads) {
-            closesWhenOpened = micro.closeCount
-            FakeEngine(ModelVariant.NANO, twoThreads)
-        } as FakeEngine
-
-        assertEquals(1, closesWhenOpened)
+        cache.release(micro)
+        assertEquals(0, micro.closeCount)
+        cache.release(micro)
         assertEquals(1, micro.closeCount)
-        assertNotSame(micro, nano)
-        assertEquals(0, nano.closeCount)
 
-        // The two micro holders must not carry over to the new engine.
-        cache.release(nano)
-        assertEquals(1, nano.closeCount)
+        assertEquals(0, nano.closeCount)
+        assertSame(nano, acquire(ModelVariant.NANO))
     }
 
     @Test
-    fun `changed config reopens and closes the old engine`() = runTest {
+    fun `sole holder switching never has two engines open`() = runTest {
+        val micro = acquire(ModelVariant.MICRO)
+        cache.release(micro)
+        assertEquals(1, micro.closeCount)
+
+        assertEquals(0, acquire(ModelVariant.NANO).closeCount)
+    }
+
+    @Test
+    fun `changed config opens a separate engine`() = runTest {
         val old = acquire(config = twoThreads)
         val new = acquire(config = fourThreads)
 
         assertNotSame(old, new)
         assertEquals(fourThreads, new.runtimeConfig)
+        assertEquals(0, old.closeCount)
+        cache.release(old)
         assertEquals(1, old.closeCount)
         assertEquals(0, new.closeCount)
     }
 
     @Test
-    fun `releasing a stale instance closes it and leaves the current one open`() = runTest {
-        val stale = acquire(ModelVariant.MICRO)
-        val current = acquire(ModelVariant.NANO)
-        val closesBefore = stale.closeCount
+    fun `switching back reuses an engine that is still held`() = runTest {
+        val micro = acquire(ModelVariant.MICRO)
+        acquire(ModelVariant.NANO)
 
-        cache.release(stale)
-
-        assertEquals(closesBefore + 1, stale.closeCount)
-        assertEquals(0, current.closeCount)
-        assertSame(current, acquire(ModelVariant.NANO))
+        assertSame(micro, acquire(ModelVariant.MICRO))
+        assertEquals(2, opened.size)
     }
 
     @Test
-    fun `failed open leaves the cache usable`() = runTest {
-        val old = acquire(ModelVariant.MICRO)
+    fun `releasing a closed engine does nothing`() = runTest {
+        val micro = acquire(ModelVariant.MICRO)
+        val nano = acquire(ModelVariant.NANO)
+
+        cache.release(micro)
+        cache.release(micro)
+
+        assertEquals(1, micro.closeCount)
+        assertEquals(0, nano.closeCount)
+    }
+
+    @Test
+    fun `failed open leaves held engines and the cache usable`() = runTest {
+        val micro = acquire(ModelVariant.MICRO)
         val failure = IllegalStateException("model pack missing")
         try {
             cache.acquire(ModelVariant.NANO, twoThreads) { throw failure }
             fail("expected the opener's exception")
         } catch (error: IllegalStateException) {
-            assertSame(failure, error)
+            // Coroutines may rethrow a copy with a recovered stack trace.
+            assertEquals(failure.message, error.message)
         }
-        assertEquals(1, old.closeCount)
 
-        val next = acquire(ModelVariant.NANO)
-        assertEquals(0, next.closeCount)
-        cache.release(next)
-        assertEquals(1, next.closeCount)
-        assertEquals(1, old.closeCount)
+        assertEquals(0, micro.closeCount)
+        val nano = acquire(ModelVariant.NANO)
+        cache.release(nano)
+        assertEquals(1, nano.closeCount)
+    }
+
+    @Test
+    fun `engine opened for a cancelled caller is closed`() = runTest {
+        val opening = CompletableDeferred<Unit>()
+        val finishOpening = CompletableDeferred<Unit>()
+        val engine = FakeEngine(ModelVariant.MICRO, twoThreads)
+        val caller = launch {
+            cache.acquire(ModelVariant.MICRO, twoThreads) {
+                opening.complete(Unit)
+                finishOpening.await()
+                engine
+            }
+        }
+        opening.await()
+        caller.cancel()
+        finishOpening.complete(Unit)
+        caller.join()
+
+        assertEquals(1, engine.closeCount)
+        assertNotSame(engine, acquire())
     }
 
     private class FakeEngine(

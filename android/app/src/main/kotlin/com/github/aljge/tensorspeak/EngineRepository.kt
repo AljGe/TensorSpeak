@@ -1,9 +1,13 @@
 package com.github.aljge.tensorspeak
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Process-wide, reference-counted [LocalTtsEngine] cache so the settings activity and the system
@@ -34,48 +38,60 @@ object EngineRepository {
 /**
  * The cache behind [EngineRepository], free of Android types so it can be tested on the JVM.
  *
- * Holds one engine at a time: acquiring a different variant or config closes the current one
- * even if it still has holders.
+ * Every acquire must be paired with one release. An engine closes when its last holder lets
+ * go, so switching models never closes one somebody is still using. The cost is that two
+ * models are loaded while different holders want different ones.
  */
 internal class EngineCache {
-    private val mutex = Mutex()
-    private var engine: LocalTtsEngine? = null
-    private var holders = 0
-    private var runtimeConfig: RuntimeConfig = RuntimeConfig.DEFAULT
+    private class Entry(
+        val engine: LocalTtsEngine,
+        val variant: ModelVariant,
+        val config: RuntimeConfig,
+    ) {
+        var holders = 1
+    }
 
-    /** [open] runs only on a miss, after the previous engine has been closed. */
+    private val mutex = Mutex()
+    private val entries = mutableListOf<Entry>()
+
+    /**
+     * [open] runs only when no loaded engine matches. If the caller is cancelled while it
+     * runs, the engine is released again rather than leaked.
+     */
     suspend fun acquire(
         variant: ModelVariant,
         config: RuntimeConfig,
         open: suspend () -> LocalTtsEngine,
-    ): LocalTtsEngine = mutex.withLock {
-        val current = engine
-        if (current != null &&
-            current.variant == variant &&
-            runtimeConfig == config
-        ) {
-            holders += 1
-            return current
+    ): LocalTtsEngine {
+        var acquired: LocalTtsEngine? = null
+        try {
+            return exclusively {
+                val entry = entries.firstOrNull { it.variant == variant && it.config == config }
+                    ?.also { it.holders += 1 }
+                    ?: Entry(open(), variant, config).also { entries.add(it) }
+                entry.engine.also { acquired = it }
+            }
+        } catch (error: CancellationException) {
+            acquired?.let { release(it) }
+            throw error
         }
-        current?.close()
-        engine = null
-        holders = 0
-        runtimeConfig = config
-        val created = open()
-        engine = created
-        holders = 1
-        created
     }
 
-    suspend fun release(instance: LocalTtsEngine): Unit = mutex.withLock {
-        if (engine !== instance) {
+    /** Releasing an engine that is already closed does nothing. */
+    suspend fun release(instance: LocalTtsEngine): Unit = exclusively {
+        val entry = entries.firstOrNull { it.engine === instance } ?: return@exclusively
+        entry.holders -= 1
+        if (entry.holders == 0) {
+            entries.remove(entry)
             instance.close()
-            return
-        }
-        holders = (holders - 1).coerceAtLeast(0)
-        if (holders == 0) {
-            engine?.close()
-            engine = null
         }
     }
+
+    /**
+     * Runs off the caller's thread, so a main thread blocked in `releaseBlocking` cannot
+     * deadlock with an acquire started from it, and to completion, so counts stay correct
+     * when the caller is cancelled.
+     */
+    private suspend fun <T> exclusively(block: suspend () -> T): T =
+        withContext(NonCancellable + Dispatchers.Default) { mutex.withLock { block() } }
 }
