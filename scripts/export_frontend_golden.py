@@ -28,6 +28,7 @@ from inflect_sandbox.frontend import (  # noqa: E402
     _install_upstream_path,
     boundary_pause_seconds,
     phonemes_to_tokens,
+    rewrite_math,
     sanitize_phonemes,
     split_text,
     text_to_phonemes,
@@ -266,7 +267,23 @@ CHUNKING_CORPUS = [
     # First-chunk budget: one long sentence that must emit >1 chunk under FIRST_CHUNK_LIMIT.
     ("This opening clause is intentionally long enough that the first synthesis chunk "
      "must stop before the old 280-character budget, leaving a continuation for later."),
+    # Span-aware: short aside / quote should stay intact when the closer fits in-budget.
+    ("Intro words here (short aside) and then a lot more words that continue well past "
+     "the first chunk budget with additional clauses for testing the closer preference."),
+    ('Prefix "wait, please" and then many more words after the quote to force a later '
+     "cut somehow somehow somehow somehow somehow."),
+    "She wrote «note, please» and continued with more words after the guillemets here.",
 ]
+
+
+MATH_REWRITE_CORPUS = [
+    (r"The area is $x^2$ and cost is $12.50.", "The area is x squared and cost is $12.50."),
+    (r"Compute $\frac{a}{b}$ please.", "Compute a over b please."),
+    (r"See $$E=mc^2$$ for details.", "See E=mc squared for details."),
+    ("Unicode: 2² ± 3 ≤ ∞", "Unicode: 2 squared plus or minus 3 less than or equal to infinity"),
+    (r"Leftover \alpha and \unknown{foo} here.", "Leftover and foo here."),
+]
+
 
 
 def _chunking_rows() -> list[dict]:
@@ -280,6 +297,16 @@ def _chunking_rows() -> list[dict]:
                 "pauses": [boundary_pause_seconds(chunk) for chunk in chunks],
             }
         )
+    return rows
+
+
+def _math_rows() -> list[dict]:
+    rows = []
+    for text, expected in MATH_REWRITE_CORPUS:
+        actual = rewrite_math(text)
+        rows.append({"text": text, "rewritten": actual, "expected": expected})
+        if actual != expected:
+            raise SystemExit(f"rewrite_math drift:\n  in:  {text!r}\n  got: {actual!r}\n  exp: {expected!r}")
     return rows
 
 
@@ -316,10 +343,14 @@ def main() -> None:
     # Chunking is pure string handling, so only the JVM test needs it - no device required.
     chunking = json.dumps(_chunking_rows(), ensure_ascii=False, indent=2)
     (TEST_RESOURCES / "chunking_golden.json").write_text(chunking)
+    math_rows = _math_rows()
+    math_payload = json.dumps(math_rows, ensure_ascii=False, indent=2)
+    (TEST_RESOURCES / "math_rewrite_golden.json").write_text(math_payload)
 
     print(f"wrote {len(rows)} rows to:")
     print(f"  {TEST_RESOURCES / 'frontend_golden.json'}")
     print(f"  {ANDROID_TEST_ASSETS / 'frontend_golden.json'}")
+    print(f"wrote {len(_chunking_rows())} chunking rows + {len(math_rows)} math rows")
     if sanitized_rows:
         print(f"\n{len(sanitized_rows)} rows dropped phonemes outside the symbol table:")
         for text, dropped in sanitized_rows:

@@ -1,0 +1,27 @@
+[
+  {
+    "text": "The area is $x^2$ and cost is $12.50.",
+    "rewritten": "The area is x squared and cost is $12.50.",
+    "expected": "The area is x squared and cost is $12.50."
+  },
+  {
+    "text": "Compute $\\frac{a}{b}$ please.",
+    "rewritten": "Compute a over b please.",
+    "expected": "Compute a over b please."
+  },
+  {
+    "text": "See $$E=mc^2$$ for details.",
+    "rewritten": "See E=mc squared for details.",
+    "expected": "See E=mc squared for details."
+  },
+  {
+    "text": "Unicode: 2² ± 3 ≤ ∞",
+    "rewritten": "Unicode: 2 squared plus or minus 3 less than or equal to infinity",
+    "expected": "Unicode: 2 squared plus or minus 3 less than or equal to infinity"
+  },
+  {
+    "text": "Leftover \\alpha and \\unknown{foo} here.",
+    "rewritten": "Leftover and foo here.",
+    "expected": "Leftover and foo here."
+  }
+]

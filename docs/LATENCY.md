@@ -17,11 +17,16 @@ without audio regressions.
 | In-app synthesis benchmark (Quick / Compare backends) | production |
 | Experimental · NNAPI / XNNPACK / thread overrides | opt-in in settings UI (falls back to CPU) |
 | Chunking profiles (first / subsequent): Fast 64/160, Balanced 96/280, Continuous 280/560 | opt-in in settings UI |
+| Span-aware cuts (quotes / brackets) + speakable math rewrite before split | production |
 
 Smart sentence/punctuation splitting stays the same; profiles only change the character
 budgets. Smaller first limits lower TTFA; larger subsequent limits keep longer phrases in
 one decode (fewer mid-sentence breaths). Total decode work for the same text is roughly
 unchanged.
+
+Cuts prefer borders outside `"…"`, `«…»`, and `()[]{}`. Simple LaTeX / unicode math is
+rewritten to spoken English where practical (`$x^2$` → “x squared”); leftover markup is
+soft-stripped so surrounding prose stays clean.
 
 ## Benchmark entry points
 

@@ -140,6 +140,33 @@ class TextChunkerTest {
     }
 
     @Test
+    fun `keeps short asides and quotes intact when the closer fits`() {
+        val aside = TextChunker.split(
+            "Intro words here (short aside) and then a lot more words that continue well past " +
+                "the first chunk budget with additional clauses for testing.",
+            firstChunkLimit = 80,
+            limit = 160,
+        )
+        assertTrue(aside.isNotEmpty())
+        assertTrue(
+            "expected first chunk to close the aside: ${aside.first()}",
+            aside.first().contains("(short aside)"),
+        )
+
+        val quoted = TextChunker.split(
+            "Prefix \"wait, please\" and then many more words after the quote to force a later " +
+                "cut somehow somehow somehow somehow.",
+            firstChunkLimit = 70,
+            limit = 100,
+        )
+        assertEquals(
+            "first chunk should contain a balanced quote",
+            2,
+            quoted.first().count { it == '"' },
+        )
+    }
+
+    @Test
     fun `does not split common abbreviations into micro sentences`() {
         assertEquals(
             listOf("Bring pens, paper, etc. tomorrow before 9:00."),

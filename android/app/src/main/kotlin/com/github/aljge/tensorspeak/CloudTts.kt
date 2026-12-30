@@ -95,7 +95,8 @@ class CloudTts(
         chunkLimit: Int = Int.MAX_VALUE,
         onChunk: (sampleRate: Int, samples: FloatArray) -> Boolean,
     ): Unit = withContext(Dispatchers.IO) {
-        val normalized = TextChunker.collapseWhitespace(text)
+        // Speakable math + span-aware split (no Inflect money expand on the cloud path).
+        val normalized = TextChunker.collapseWhitespace(SpeakableMath.rewrite(text))
         val providerMax = maxCharsFor(selection)
         val limit = chunkLimit.coerceIn(1, providerMax)
         val firstLimit = firstChunkLimit.coerceIn(1, limit)

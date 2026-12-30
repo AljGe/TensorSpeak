@@ -31,6 +31,7 @@ from .frontend import (
     SAMPLE_RATE,
     boundary_pause_seconds,
     phonemes_to_tokens,
+    restore_brackets,
     split_text,
     text_to_phonemes,
     variant_root,
@@ -40,15 +41,12 @@ from .frontend import (
 def _normalize_for_chunking(text: str) -> str:
     """Expand money/dates/etc. before splitting so the first-chunk budget is honest.
 
-    ``text_to_phonemes`` still re-normalizes each chunk; ``normalize_text`` is effectively
-    idempotent on its own output, so this only changes where chunk boundaries land.
+    Math is rewritten and brackets are protected so span-aware ``split_text`` can keep
+    asides and quotes intact. Each chunk is restored before phonemize.
     """
-    from inflect_nano_v2_frontend import normalize_text  # noqa: PLC0415 - needs models on path
+    from .frontend import normalize_for_chunking
 
-    from .frontend import _install_upstream_path
-
-    _install_upstream_path()
-    return normalize_text(text)
+    return normalize_for_chunking(text)
 
 PROVIDER_ALIASES = {
     "cpu": "CPUExecutionProvider",
@@ -195,11 +193,15 @@ class InflectPipeline:
 
         for index, chunk in enumerate(chunks):
             if index:
-                pause = boundary_pause_seconds(chunks[index - 1], enhanced=enhanced_prosody)
+                pause = boundary_pause_seconds(
+                    restore_brackets(chunks[index - 1]), enhanced=enhanced_prosody
+                )
                 pieces.append(np.zeros(round(SAMPLE_RATE * pause), dtype=np.float32))
+            # Restore real brackets so the second normalize maps them to spoken commas.
+            spoken_chunk = restore_brackets(chunk)
             # seed advances per chunk so adjacent chunks don't share a noise draw
             audio, trace = self.synthesize_chunk(
-                chunk, speed=speed, variation=variation, seed=seed + index
+                spoken_chunk, speed=speed, variation=variation, seed=seed + index
             )
             pieces.append(audio)
             traces.append(trace)

@@ -142,5 +142,36 @@
       0.06,
       0.15
     ]
+  },
+  {
+    "text": "Intro words here (short aside) and then a lot more words that continue well past the first chunk budget with additional clauses for testing the closer preference.",
+    "chunks": [
+      "Intro words here (short aside) and then a lot more words that continue well past the first chunk",
+      "budget with additional clauses for testing the closer preference."
+    ],
+    "pauses": [
+      0.06,
+      0.15
+    ]
+  },
+  {
+    "text": "Prefix \"wait, please\" and then many more words after the quote to force a later cut somehow somehow somehow somehow somehow.",
+    "chunks": [
+      "Prefix \"wait, please\" and then many more words after the quote to force a later cut somehow",
+      "somehow somehow somehow somehow."
+    ],
+    "pauses": [
+      0.06,
+      0.15
+    ]
+  },
+  {
+    "text": "She wrote «note, please» and continued with more words after the guillemets here.",
+    "chunks": [
+      "She wrote «note, please» and continued with more words after the guillemets here."
+    ],
+    "pauses": [
+      0.15
+    ]
   }
 ]

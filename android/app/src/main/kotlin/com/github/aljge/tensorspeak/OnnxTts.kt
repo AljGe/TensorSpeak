@@ -91,10 +91,11 @@ class OnnxTts private constructor(
         require(speed in 0.5f..2.0f) { "speed must be between 0.5 and 2.0" }
         require(selectedVariation in 0.0f..1.0f) { "variation must be between 0.0 and 1.0" }
 
-        // Expand money/dates before splitting so the first-chunk budget bounds real decode cost.
+        // Expand money/dates (and rewrite math) before splitting so the first-chunk budget
+        // bounds real decode cost; brackets stay protected until each chunk is restored.
         val normalizeStarted = System.nanoTime()
-        val forChunking = TextNormalizer.normalize(text).ifBlank {
-            TextChunker.collapseWhitespace(text)
+        val forChunking = TextNormalizer.normalizeForChunking(text).ifBlank {
+            TextChunker.collapseWhitespace(SpeakableMath.rewrite(text))
         }
         val normalizeMs = (System.nanoTime() - normalizeStarted) / 1e6
         val chunks = TextChunker.split(
@@ -105,19 +106,22 @@ class OnnxTts private constructor(
         for ((index, chunk) in chunks.withIndex()) {
             if (!shouldContinue()) return@withContext
             if (index > 0) {
-                val pause = TextChunker.boundaryPauseSeconds(chunks[index - 1])
+                val pause = TextChunker.boundaryPauseSeconds(
+                    TextNormalizer.restoreBrackets(chunks[index - 1]),
+                )
                 val silence = FloatArray(Math.round(SAMPLE_RATE * pause))
                 if (!onAudio(silence)) return@withContext
             }
 
+            val spokenChunk = TextNormalizer.restoreBrackets(chunk)
             val phonemeStarted = System.nanoTime()
-            val phonemeText = phonemes.phonemize(chunk)
+            val phonemeText = phonemes.phonemize(spokenChunk)
             val phonemeMs = (System.nanoTime() - phonemeStarted) / 1e6
             // A chunk can phonemize to nothing (punctuation the normalizer left behind).
             // The reference raises here; an engine driving the system voice must not die on
             // one unspeakable fragment, so it is skipped - the pause around it still plays.
             if (phonemeText.isBlank()) {
-                Log.w(TAG, "chunk produced no phonemes, skipping: $chunk")
+                Log.w(TAG, "chunk produced no phonemes, skipping: $spokenChunk")
                 continue
             }
             if (!shouldContinue()) return@withContext

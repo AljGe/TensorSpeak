@@ -64,6 +64,30 @@ object TextNormalizer {
         '(' to ", ", ')' to ", ", '[' to ", ", ']' to ", ", '{' to ", ", '}' to ", ",
     )
 
+    /** Private-use stand-ins matching `frontend.protect_brackets`. */
+    private val BRACKET_PROTECT = mapOf(
+        '(' to '\uF001', ')' to '\uF002',
+        '[' to '\uF003', ']' to '\uF004',
+        '{' to '\uF005', '}' to '\uF006',
+    )
+    private val BRACKET_RESTORE = BRACKET_PROTECT.entries.associate { (k, v) -> v to k }
+
+    fun protectBrackets(text: String): String = buildString(text.length) {
+        for (char in text) append(BRACKET_PROTECT[char] ?: char)
+    }
+
+    fun restoreBrackets(text: String): String = buildString(text.length) {
+        for (char in text) append(BRACKET_RESTORE[char] ?: char)
+    }
+
+    /**
+     * Math rewrite → protect brackets → [normalize]. Used before [TextChunker.split] so
+     * asides survive as spans; restore brackets on each chunk before phonemize.
+     */
+    fun normalizeForChunking(text: String): String =
+        normalize(protectBrackets(SpeakableMath.rewrite(text)))
+
+
     // Every character class below is spelled out rather than relying on \d / \s, because the
     // two runtimes disagree about what those mean: Android's java.util.regex is ICU-backed
     // and Unicode-aware by default, desktop OpenJDK's is ASCII by default, and ICU rejects
